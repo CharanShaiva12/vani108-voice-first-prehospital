@@ -25,6 +25,7 @@ export interface AtmistData {
   spo2: number | null;
   injuries: string[];
   treatments: string[];
+  patientPhone: string | null;
 }
 
 export interface TimelineEvent {
@@ -46,6 +47,7 @@ export interface ErChecklistItem {
 export interface HandoverState {
   ambulanceId: string;
   corridorId: string;
+  hospitalId: string;
   destinationHospital: string;
   etaSeconds: number;
   hasActiveReport: boolean;
@@ -58,7 +60,9 @@ export interface HandoverState {
   smsPayload: string;
   smsDeliveredAt: string | null;
   erStatus: ErBayStatus;
+  divertHospitalId: string | null;
   divertHospital: string | null;
+  patientPhone: string;
   abhaId: string;
   abhaConsent: boolean;
   checklist: ErChecklistItem[];

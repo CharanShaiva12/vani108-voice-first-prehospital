@@ -2,7 +2,11 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { HandoverState, VoiceLanguage } from "@/lib/types";
-import { NH275_CORRIDORS, getCorridorById } from "@/lib/corridors";
+import {
+  AMBULANCE_FLEET,
+  HOSPITAL_NETWORK,
+  NH275_CORRIDORS,
+} from "@/lib/fleet-data";
 import { MicIcon, StopIcon, VolumeIcon, CheckIcon } from "./Icons";
 
 interface SpeechRecognitionEventLike {
@@ -41,6 +45,8 @@ interface EmtConsoleProps {
   onTtsMutedChange: (val: boolean) => void;
   isTtsSpeaking: boolean;
   lastSpokenSummary: string;
+  onAmbulanceChange: (ambulanceId: string) => void;
+  onHospitalChange: (hospitalId: string) => void;
   onCorridorChange: (corridorId: string) => void;
   onProcessTranscript: (
     transcript: string,
@@ -66,6 +72,8 @@ export function EmtConsole({
   onTtsMutedChange,
   isTtsSpeaking,
   lastSpokenSummary,
+  onAmbulanceChange,
+  onHospitalChange,
   onCorridorChange,
   onProcessTranscript,
   onToggleOfflineSms,
@@ -74,7 +82,7 @@ export function EmtConsole({
 }: EmtConsoleProps) {
   const [isListening, setIsListening] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState("");
-  const [micStatus, setMicStatus] = useState<string>("Standby. Click Start Live Voice Capture.");
+  const [micStatus, setMicStatus] = useState("Ready for live voice report");
   const [micError, setMicError] = useState<string | null>(null);
   const [manualInput, setManualInput] = useState("");
   const [bars, setBars] = useState<number[]>(() => Array(20).fill(10));
@@ -173,17 +181,17 @@ export function EmtConsole({
     recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         setMicError(
-          "Microphone permission denied. Enable microphone access in browser settings or use Manual Transcript Entry below."
+          "Microphone permission denied. Allow mic access in browser settings or use Manual Transcript Entry."
         );
-        setMicStatus("Microphone permission denied.");
+        setMicStatus("Microphone permission denied");
         isListeningRef.current = false;
         setIsListening(false);
         stopAudioVisualizer();
       } else if (event.error === "audio-capture") {
         setMicError(
-          "No active microphone detected. Connect a microphone or use Manual Transcript Entry below."
+          "No active microphone detected. Connect a microphone or use Manual Transcript Entry."
         );
-        setMicStatus("No microphone detected.");
+        setMicStatus("No microphone detected");
         isListeningRef.current = false;
         setIsListening(false);
         stopAudioVisualizer();
@@ -212,13 +220,12 @@ export function EmtConsole({
     }
   }, [onProcessTranscript, stopAudioVisualizer]);
 
-  // Pause recognition while speechSynthesis speaks, and resume automatically after
   useEffect(() => {
     isTtsSpeakingRef.current = isTtsSpeaking;
     if (!isListeningRef.current) return;
 
     if (isTtsSpeaking) {
-      setMicStatus("Audio read-back speaking (mic paused to prevent feedback loop)...");
+      setMicStatus("Audio read-back speaking (mic paused)");
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
@@ -227,13 +234,13 @@ export function EmtConsole({
         }
       }
     } else {
-      setMicStatus("Listening live for EMT report...");
+      setMicStatus("Listening live for EMT report");
       if (recognitionRef.current) {
         try {
           recognitionRef.current.lang = languageRef.current;
           recognitionRef.current.start();
         } catch {
-          // Already started or restarting via onend
+          // Already started
         }
       }
     }
@@ -265,7 +272,7 @@ export function EmtConsole({
     }
     setIsListening(false);
     setInterimTranscript("");
-    setMicStatus("Standby. Click Start Live Voice Capture.");
+    setMicStatus("Ready for live voice report");
     stopAudioVisualizer();
   };
 
@@ -279,15 +286,14 @@ export function EmtConsole({
 
     if (!SpeechRec) {
       setMicError(
-        "Web Speech API (SpeechRecognition) is not supported in this browser. Use Google Chrome or Microsoft Edge for live voice capture, or use Manual Transcript Entry below."
+        "Web Speech API is not supported in this browser. Use Google Chrome or Microsoft Edge for live voice capture, or use Manual Transcript Entry."
       );
-      setMicStatus("Browser SpeechRecognition unsupported.");
       return;
     }
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setMicError(
-        "Microphone capture API (getUserMedia) is unavailable in this context. Use HTTPS or localhost, or enter text via Manual Transcript Entry below."
+        "Microphone capture is unavailable in this context. Use Manual Transcript Entry."
       );
       return;
     }
@@ -298,9 +304,8 @@ export function EmtConsole({
       startAudioVisualizer(stream);
     } catch {
       setMicError(
-        "Microphone access was blocked or no microphone is connected. Allow mic permission in the address bar or use Manual Transcript Entry below."
+        "Microphone permission blocked or no microphone connected. Use Manual Transcript Entry."
       );
-      setMicStatus("Microphone permission required.");
       return;
     }
 
@@ -308,7 +313,7 @@ export function EmtConsole({
     const started = createAndStartRecognition();
     if (started) {
       setIsListening(true);
-      setMicStatus("Listening live for EMT report...");
+      setMicStatus("Listening live for EMT report");
     } else {
       isListeningRef.current = false;
       stopAudioVisualizer();
@@ -323,79 +328,118 @@ export function EmtConsole({
     setManualInput("");
   };
 
-  const activeCorridor = getCorridorById(state.corridorId);
   const { atmist } = state;
+
+  const bpDisplay =
+    atmist.systolicBP !== null
+      ? `${atmist.systolicBP} / ${atmist.diastolicBP ?? "--"} mmHg`
+      : "Not reported";
 
   return (
     <section
-      aria-label="108 Ambulance EMT Hands-Free Console"
+      aria-label="108 Ambulance EMT Console"
       className="bg-surface border border-borderSubtle rounded flex flex-col"
     >
       {/* Pane Header */}
-      <div className="px-4 py-3 border-b border-borderSubtle flex flex-wrap items-center justify-between gap-2">
+      <div className="px-5 py-4 border-b border-borderSubtle flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-[11px] font-mono uppercase tracking-wider text-inkMuted">
-            Unit {state.ambulanceId}
-          </p>
-          <h2 className="text-base font-semibold text-ink">
-            108 Ambulance EMT Hands-Free Console
+          <h2 className="text-lg font-bold text-ink">
+            EMT Ambulance Console
           </h2>
+          <p className="text-sm text-inkMuted font-mono">{state.ambulanceId}</p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => onTtsMutedChange(!ttsMuted)}
-            className="px-2.5 py-1.5 text-xs font-medium border border-borderSubtle rounded bg-canvas hover:bg-surfaceMuted text-ink inline-flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="px-3 py-1.5 text-sm font-medium border border-borderSubtle rounded bg-canvas hover:bg-surfaceMuted text-ink inline-flex items-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             aria-pressed={ttsMuted}
           >
-            <VolumeIcon className="w-3.5 h-3.5" />
-            <span>{ttsMuted ? "Audio Read-Back Muted" : "Audio Read-Back On"}</span>
+            <VolumeIcon className="w-4 h-4" />
+            <span>{ttsMuted ? "Audio Muted" : "Audio On"}</span>
           </button>
           <button
             type="button"
             onClick={onResetHandover}
-            className="px-2.5 py-1.5 text-xs font-medium border border-borderSubtle rounded bg-canvas hover:bg-surfaceMuted text-inkMuted hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="px-3 py-1.5 text-sm font-medium border border-borderSubtle rounded bg-canvas hover:bg-surfaceMuted text-inkMuted hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            Reset Session
+            Reset
           </button>
         </div>
       </div>
 
-      <div className="p-4 space-y-5">
-        {/* Active NH-275 Corridor & Accident Zone Selector */}
-        <div className="border border-borderSubtle rounded bg-canvas p-3.5 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label
-              htmlFor="corridor-select"
-              className="text-xs font-semibold uppercase tracking-wider text-inkMuted"
-            >
-              Active NH-275 Corridor and Accident Zone
-            </label>
-            <span className="text-[11px] font-mono text-inkMuted">
-              Auto-switches on town mention
-            </span>
+      <div className="p-5 space-y-6">
+        {/* Dispatch Setup Bar */}
+        <div className="border border-borderSubtle rounded bg-canvas p-4 space-y-3">
+          <h3 className="text-sm font-semibold text-ink">Dispatch Setup</h3>
+          <div className="grid grid-cols-1 gap-3">
+            <div>
+              <label
+                htmlFor="ambulance-select"
+                className="block text-sm font-medium text-inkMuted mb-1"
+              >
+                Ambulance Unit
+              </label>
+              <select
+                id="ambulance-select"
+                value={state.ambulanceId}
+                onChange={(e) => onAmbulanceChange(e.target.value)}
+                className="w-full text-sm border border-borderSubtle rounded bg-surface px-3 py-2 text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                {AMBULANCE_FLEET.map((amb) => (
+                  <option key={amb.id} value={amb.id}>
+                    {amb.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="corridor-select"
+                className="block text-sm font-medium text-inkMuted mb-1"
+              >
+                Highway Corridor (NH-275)
+              </label>
+              <select
+                id="corridor-select"
+                value={state.corridorId}
+                onChange={(e) => onCorridorChange(e.target.value)}
+                className="w-full text-sm border border-borderSubtle rounded bg-surface px-3 py-2 text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                {NH275_CORRIDORS.map((corridor) => (
+                  <option key={corridor.id} value={corridor.id}>
+                    {corridor.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="hospital-select"
+                className="block text-sm font-medium text-inkMuted mb-1"
+              >
+                Receiving Hospital
+              </label>
+              <select
+                id="hospital-select"
+                value={state.hospitalId}
+                onChange={(e) => onHospitalChange(e.target.value)}
+                className="w-full text-sm border border-borderSubtle rounded bg-surface px-3 py-2 text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                {HOSPITAL_NETWORK.map((hosp) => (
+                  <option key={hosp.id} value={hosp.id}>
+                    {hosp.name} ({hosp.careLevel}, {hosp.distanceKm} km)
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-          <select
-            id="corridor-select"
-            value={state.corridorId}
-            onChange={(e) => onCorridorChange(e.target.value)}
-            className="w-full text-xs border border-borderSubtle rounded bg-surface px-3 py-2 text-ink font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            {NH275_CORRIDORS.map((corridor) => (
-              <option key={corridor.id} value={corridor.id}>
-                {corridor.name}
-              </option>
-            ))}
-          </select>
-          <p className="text-[11px] text-inkMuted">
-            Primary Receiving ER:{" "}
-            <span className="font-semibold text-ink">{activeCorridor.primaryHospital}</span>
-            {" | "}Base ETA: {activeCorridor.baseEtaMinutes} mins
-          </p>
         </div>
 
-        {/* Primary Live Voice Capture Controls */}
-        <div className="border border-borderSubtle rounded bg-canvas p-4 space-y-3">
+        {/* Live Voice Capture */}
+        <div className="border border-borderSubtle rounded bg-canvas p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
@@ -407,9 +451,15 @@ export function EmtConsole({
               }`}
               aria-pressed={isListening}
             >
-              {isListening ? <StopIcon className="w-4 h-4" /> : <MicIcon className="w-4 h-4" />}
+              {isListening ? (
+                <StopIcon className="w-4 h-4" />
+              ) : (
+                <MicIcon className="w-4 h-4" />
+              )}
               <span>
-                {isListening ? "Stop Live Voice Capture" : "Start Live Voice Capture"}
+                {isListening
+                  ? "Stop Live Voice Capture"
+                  : "Start Live Voice Capture"}
               </span>
             </button>
 
@@ -421,7 +471,7 @@ export function EmtConsole({
                 id="voice-lang"
                 value={language}
                 onChange={(e) => onLanguageChange(e.target.value as VoiceLanguage)}
-                className="text-xs border border-borderSubtle rounded bg-surface px-2.5 py-2 text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="text-sm border border-borderSubtle rounded bg-surface px-3 py-2 text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 {LANGUAGE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -432,15 +482,17 @@ export function EmtConsole({
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-[11px] font-mono text-inkMuted">
+          <div className="flex items-center justify-between text-xs font-mono text-inkMuted">
             <span>{micStatus}</span>
             <span>{isListening ? "MIC ACTIVE" : "STANDBY"}</span>
           </div>
 
-          {/* Live Audio Level Indicator */}
+          {/* Audio Level Bars */}
           <div
-            className="h-12 border border-borderSubtle rounded bg-surface px-3 flex items-center justify-between gap-1"
-            aria-label={isListening ? "Live microphone audio level" : "Microphone idle"}
+            className="h-10 border border-borderSubtle rounded bg-surface px-3 flex items-center justify-between gap-1"
+            aria-label={
+              isListening ? "Live microphone audio level" : "Microphone idle"
+            }
           >
             {bars.map((height, idx) => (
               <span
@@ -456,43 +508,38 @@ export function EmtConsole({
           {micError && (
             <p
               role="alert"
-              className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2"
+              className="text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2"
             >
               {micError}
             </p>
           )}
 
-          {/* Real-Time Interim & Final Transcript */}
-          <div className="text-xs space-y-1">
-            <div className="flex items-center justify-between text-inkMuted">
-              <span className="font-medium uppercase tracking-wider text-[11px]">
-                {interimTranscript
-                  ? "Live Interim Transcript"
-                  : isListening
-                  ? "Live Voice Transcript"
-                  : "Captured Voice Transcript"}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-sm text-inkMuted">
+              <span className="font-medium">
+                {interimTranscript ? "Live Interim Transcript" : "Captured Transcript"}
               </span>
               {state.isConfirmed && (
                 <span className="inline-flex items-center gap-1 text-green-800 font-medium">
-                  <CheckIcon className="w-3.5 h-3.5" />
-                  EMT Confirmed
+                  <CheckIcon className="w-4 h-4" />
+                  Confirmed
                 </span>
               )}
             </div>
-            <p className="font-mono text-xs bg-surface border border-borderSubtle rounded p-2.5 text-ink min-h-[46px]">
+            <p className="font-mono text-sm bg-surface border border-borderSubtle rounded p-3 text-ink min-h-[52px]">
               {interimTranscript
                 ? interimTranscript
-                : state.lastTranscript || "Ready for live EMT voice report."}
+                : state.lastTranscript || "Ready for live voice report"}
             </p>
           </div>
 
-          {/* Manual Transcript Entry (Fallback for environments without a physical microphone) */}
-          <form onSubmit={handleManualSubmit} className="space-y-1.5 pt-1">
+          {/* Manual Transcript Entry */}
+          <form onSubmit={handleManualSubmit} className="space-y-1.5">
             <label
               htmlFor="manual-transcript-input"
-              className="block text-[11px] font-medium text-inkMuted"
+              className="block text-sm font-medium text-inkMuted"
             >
-              Manual Transcript Entry (for environments without a physical microphone)
+              Manual Transcript Entry (for environments without a microphone)
             </label>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
@@ -500,12 +547,12 @@ export function EmtConsole({
                 type="text"
                 value={manualInput}
                 onChange={(e) => setManualInput(e.target.value)}
-                placeholder='Speak or enter report (e.g., "male 45, bike crash near Mandya, BP 80 by 50, pulse 128, oxygen 88")'
-                className="flex-1 text-xs border border-borderSubtle rounded bg-surface px-3 py-2 text-ink placeholder:text-inkMuted focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                placeholder='e.g. "male 45 near Mandya, BP 80 by 50, pulse 128, oxygen 88, deep right thigh cut"'
+                className="flex-1 text-sm border border-borderSubtle rounded bg-surface px-3 py-2 text-ink placeholder:text-inkMuted focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               />
               <button
                 type="submit"
-                className="px-3.5 py-2 text-xs font-medium rounded border border-borderSubtle bg-surface hover:bg-surfaceMuted text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent shrink-0"
+                className="px-4 py-2 text-sm font-medium rounded border border-borderSubtle bg-surface hover:bg-surfaceMuted text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent shrink-0"
               >
                 Parse Transcript
               </button>
@@ -513,59 +560,54 @@ export function EmtConsole({
           </form>
         </div>
 
-        {/* Closed-Loop Audio Read-Back Banner */}
-        <div className="border border-borderSubtle rounded bg-surfaceMuted px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        {/* Closed-Loop Audio Read-Back */}
+        <div className="border border-borderSubtle rounded bg-surfaceMuted px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-mono uppercase tracking-wider text-inkMuted">
+            <p className="text-xs font-medium text-inkMuted">
               Closed-Loop Audio Read-Back
             </p>
-            <p className="text-xs text-ink mt-0.5 truncate">
-              {lastSpokenSummary ||
-                "Spoken confirmation under 4s triggers automatically after live extraction."}
+            <p className="text-sm text-ink mt-0.5 truncate">
+              {lastSpokenSummary || "Spoken confirmation plays after live extraction."}
             </p>
           </div>
           <button
             type="button"
             onClick={onConfirmHandover}
             disabled={!state.hasActiveReport}
-            className="px-3 py-1.5 text-xs font-semibold rounded bg-accent text-white hover:bg-accentHover disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-accent shrink-0"
+            className="px-3.5 py-2 text-sm font-semibold rounded bg-accent text-white hover:bg-accentHover disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-accent shrink-0"
           >
             Confirm Handover
           </button>
         </div>
 
-        {/* Structured ATMIST Extraction View */}
-        <div className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-inkMuted">
+        {/* Deterministic ATMIST Extraction */}
+        <div className="space-y-3">
+          <h3 className="text-base font-semibold text-ink">
             Deterministic ATMIST Extraction
           </h3>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-            <div className="border border-borderSubtle rounded p-2.5 bg-canvas">
-              <span className="block text-[11px] text-inkMuted">Age / Gender</span>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
+            <div className="border border-borderSubtle rounded p-3 bg-canvas">
+              <span className="block text-xs text-inkMuted">Age / Gender</span>
               <span className="font-mono font-semibold text-ink">
                 {atmist.age !== null || atmist.gender !== null
                   ? `${atmist.age ?? "Not reported"} / ${atmist.gender ?? "Not reported"}`
                   : "Not reported"}
               </span>
             </div>
-            <div className="border border-borderSubtle rounded p-2.5 bg-canvas">
-              <span className="block text-[11px] text-inkMuted">Blood Pressure</span>
-              <span className="font-mono font-semibold text-ink">
-                {atmist.systolicBP !== null && atmist.diastolicBP !== null
-                  ? `${atmist.systolicBP}/${atmist.diastolicBP} mmHg`
-                  : "Not reported"}
-              </span>
+            <div className="border border-borderSubtle rounded p-3 bg-canvas">
+              <span className="block text-xs text-inkMuted">Blood Pressure</span>
+              <span className="font-mono font-semibold text-ink">{bpDisplay}</span>
             </div>
-            <div className="border border-borderSubtle rounded p-2.5 bg-canvas">
-              <span className="block text-[11px] text-inkMuted">Pulse / SpO2</span>
+            <div className="border border-borderSubtle rounded p-3 bg-canvas">
+              <span className="block text-xs text-inkMuted">Pulse / SpO2</span>
               <span className="font-mono font-semibold text-ink">
                 {atmist.heartRate !== null ? `${atmist.heartRate} bpm` : "Not reported"}
                 {" | "}
                 {atmist.spo2 !== null ? `${atmist.spo2}%` : "Not reported"}
               </span>
             </div>
-            <div className="border border-borderSubtle rounded p-2.5 bg-canvas">
-              <span className="block text-[11px] text-inkMuted">Incident Location</span>
+            <div className="border border-borderSubtle rounded p-3 bg-canvas">
+              <span className="block text-xs text-inkMuted">Incident Location</span>
               <span
                 className="font-medium text-ink truncate block"
                 title={atmist.incidentLocation ?? "Not reported"}
@@ -573,8 +615,8 @@ export function EmtConsole({
                 {atmist.incidentLocation ?? "Not reported"}
               </span>
             </div>
-            <div className="border border-borderSubtle rounded p-2.5 bg-canvas col-span-2">
-              <span className="block text-[11px] text-inkMuted">Mechanism</span>
+            <div className="border border-borderSubtle rounded p-3 bg-canvas col-span-2">
+              <span className="block text-xs text-inkMuted">Mechanism</span>
               <span
                 className="font-medium text-ink truncate block"
                 title={atmist.mechanism ?? "Not reported"}
@@ -584,31 +626,56 @@ export function EmtConsole({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-            <div className="border border-borderSubtle rounded p-2.5 bg-canvas">
-              <span className="block text-[11px] text-inkMuted mb-1">Injuries / Findings</span>
-              <p className="text-ink">
-                {atmist.injuries.length > 0 ? atmist.injuries.join(", ") : "Not reported"}
-              </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div className="border border-borderSubtle rounded p-3 bg-canvas space-y-1.5">
+              <span className="block text-xs text-inkMuted">
+                Wound / Injury Details
+              </span>
+              {atmist.injuries.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {atmist.injuries.map((inj) => (
+                    <span
+                      key={inj}
+                      className="px-2 py-0.5 text-xs font-medium rounded bg-surface border border-borderSubtle text-ink"
+                    >
+                      {inj}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-inkMuted">Not reported</p>
+              )}
             </div>
-            <div className="border border-borderSubtle rounded p-2.5 bg-canvas">
-              <span className="block text-[11px] text-inkMuted mb-1">Treatments Given</span>
-              <p className="text-ink">
-                {atmist.treatments.length > 0 ? atmist.treatments.join(", ") : "Not reported"}
-              </p>
+
+            <div className="border border-borderSubtle rounded p-3 bg-canvas space-y-1.5">
+              <span className="block text-xs text-inkMuted">Treatments Given</span>
+              {atmist.treatments.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {atmist.treatments.map((tr) => (
+                    <span
+                      key={tr}
+                      className="px-2 py-0.5 text-xs font-medium rounded bg-surface border border-borderSubtle text-ink"
+                    >
+                      {tr}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-inkMuted">Not reported</p>
+              )}
             </div>
           </div>
         </div>
 
-        {/* 4G Dead-Zone Offline SMS Fallback Toggle */}
-        <div className="border border-borderSubtle rounded p-3.5 bg-canvas space-y-2.5">
+        {/* 4G Dead-Zone Offline SMS Fallback */}
+        <div className="border border-borderSubtle rounded p-4 bg-canvas space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-xs font-semibold text-ink">
+              <p className="text-sm font-semibold text-ink">
                 4G Dead-Zone Offline SMS Fallback
               </p>
-              <p className="text-[11px] text-inkMuted">
-                Compresses the active patient record into an under-160-character SMS packet.
+              <p className="text-xs text-inkMuted">
+                Compresses active record under 160 characters for SMS transmission.
               </p>
             </div>
             <button
@@ -616,7 +683,7 @@ export function EmtConsole({
               role="switch"
               aria-checked={state.offlineSmsMode}
               onClick={() => onToggleOfflineSms(!state.offlineSmsMode)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              className={`px-3.5 py-2 text-sm font-semibold rounded border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 state.offlineSmsMode
                   ? "bg-amber-700 border-amber-800 text-white"
                   : "bg-surface border-borderSubtle text-ink hover:bg-surfaceMuted"
@@ -628,16 +695,16 @@ export function EmtConsole({
 
           {state.offlineSmsMode && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-mono text-inkMuted">
-                <span>SMS Packet Preview</span>
+              <div className="flex items-center justify-between text-xs font-mono text-inkMuted">
+                <span>SMS Packet</span>
                 <span>{state.smsPayload.length}/160 chars</span>
               </div>
-              <p className="font-mono text-xs bg-surface border border-borderSubtle rounded p-2 text-ink break-all">
+              <p className="font-mono text-xs bg-surface border border-borderSubtle rounded p-2.5 text-ink break-all">
                 {state.smsPayload}
               </p>
               {state.smsDeliveredAt && (
-                <p className="text-[11px] text-amber-800 font-medium">
-                  Packet logged for SMS gateway transmission at {state.smsDeliveredAt}
+                <p className="text-xs text-amber-800 font-medium">
+                  Packet logged at {state.smsDeliveredAt}
                 </p>
               )}
             </div>

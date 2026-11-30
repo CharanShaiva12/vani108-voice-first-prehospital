@@ -19,18 +19,18 @@ const MECHANISM_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
 ];
 
 const LOCATION_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
-  { pattern: /(?:near|at|in|around|stretch)\s+srirangapatna/i, label: "Near Srirangapatna (NH-275)" },
-  { pattern: /\bsrirangapatna\b/i, label: "Srirangapatna (NH-275)" },
+  { pattern: /(?:near|at|in|around|stretch)\s+srirangapatna(?:\s+bypass|\s+toll)?/i, label: "Near Srirangapatna (NH-275)" },
+  { pattern: /\bsrirangapatna(?:\s+bypass|\s+toll)?\b/i, label: "Srirangapatna (NH-275)" },
   { pattern: /(?:near|at|in|around|stretch)\s+mandya/i, label: "Near Mandya (NH-275)" },
   { pattern: /\bmandya\b/i, label: "Mandya (NH-275)" },
-  { pattern: /(?:near|at|in|around|stretch)\s+maddur/i, label: "Near Maddur (NH-275)" },
-  { pattern: /\bmaddur\b/i, label: "Maddur (NH-275)" },
+  { pattern: /(?:near|at|in|around|stretch)\s+maddur(?:\s+bypass)?/i, label: "Near Maddur (NH-275)" },
+  { pattern: /\bmaddur(?:\s+bypass)?\b/i, label: "Maddur (NH-275)" },
   { pattern: /(?:near|at|in|around|stretch)\s+channapatna/i, label: "Near Channapatna (NH-275)" },
   { pattern: /\bchannapatna\b/i, label: "Channapatna (NH-275)" },
   { pattern: /(?:near|at|in|around|stretch)\s+ramanagara(?:m)?/i, label: "Near Ramanagara (NH-275)" },
   { pattern: /\bramanagara(?:m)?\b/i, label: "Ramanagara (NH-275)" },
-  { pattern: /(?:near|at|in|around|stretch)\s+bidadi/i, label: "Near Bidadi (NH-275)" },
-  { pattern: /\bbidadi\b/i, label: "Bidadi (NH-275)" },
+  { pattern: /(?:near|at|in|around|stretch)\s+bidadi(?:\s+cross)?/i, label: "Near Bidadi (NH-275)" },
+  { pattern: /\bbidadi(?:\s+cross)?\b/i, label: "Bidadi (NH-275)" },
   { pattern: /(?:near|at|in|around|stretch)\s+kengeri/i, label: "Near Kengeri (NH-275)" },
   { pattern: /\bkengeri\b/i, label: "Kengeri (NH-275)" },
   { pattern: /(?:near|at|in|around|stretch)\s+(?:mysuru|mysore)/i, label: "Near Mysuru (NH-275)" },
@@ -38,11 +38,11 @@ const LOCATION_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
 ];
 
 const INJURY_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
-  { pattern: /deep\s+right\s+thigh\s+cut|right\s+thigh\s+(?:cut|laceration|bleed)/i, label: "Deep right thigh laceration" },
-  { pattern: /left\s+thigh\s+(?:cut|laceration|fracture)/i, label: "Left thigh trauma" },
+  { pattern: /deep\s+right\s+thigh\s+cut|right\s+thigh\s+(?:cut|laceration|wound|bleed)/i, label: "Deep right thigh laceration" },
+  { pattern: /left\s+thigh\s+(?:cut|laceration|wound|fracture)/i, label: "Left thigh trauma" },
   { pattern: /femur\s+fracture|broken\s+leg|leg\s+fracture/i, label: "Suspected femur fracture" },
   { pattern: /head\s+injury|scalp\s+laceration|loss\s+of\s+consciousness|\bloc\b/i, label: "Head injury" },
-  { pattern: /active\s+bleeding|heavy\s+bleeding|hemorrhage|bleeding/i, label: "Active hemorrhage" },
+  { pattern: /severe\s+bleeding|active\s+bleeding|heavy\s+bleeding|hemorrhage|bleeding/i, label: "Active hemorrhage" },
   { pattern: /crushing\s+chest\s+pain|central\s+chest\s+pain|chest\s+pain/i, label: "Central chest pain" },
   { pattern: /radiating\s+(?:to\s+)?left\s+arm|left\s+arm\s+pain/i, label: "Pain radiating to left arm" },
   { pattern: /diaphoresis|heavy\s+sweating|profuse\s+sweating|sweating/i, label: "Diaphoresis (sweating)" },
@@ -63,6 +63,8 @@ const TREATMENT_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /nitroglycerin|sorbitrate|ntg/i, label: "Sublingual nitrate given" },
   { pattern: /splint\s+(?:applied|on)|splinting/i, label: "Limb splint applied" },
   { pattern: /cervical\s+collar|c[\s-]?collar/i, label: "Cervical collar immobilized" },
+  { pattern: /\bcpr\b|chest\s+compressions/i, label: "CPR initiated" },
+  { pattern: /dressing\s+(?:done|applied)|pressure\s+bandage/i, label: "Pressure dressing applied" },
 ];
 
 export function createEmptyAtmist(): AtmistData {
@@ -77,7 +79,19 @@ export function createEmptyAtmist(): AtmistData {
     spo2: null,
     injuries: [],
     treatments: [],
+    patientPhone: null,
   };
+}
+
+function addUnique(list: string[], value: string, changedFields: string[]) {
+  const normalized = value.trim();
+  if (!normalized) return;
+  if (!list.some((item) => item.toLowerCase() === normalized.toLowerCase())) {
+    list.push(normalized);
+    if (!changedFields.includes("injuries")) {
+      changedFields.push("injuries");
+    }
+  }
 }
 
 export function parseClinicalTranscript(
@@ -106,6 +120,7 @@ export function parseClinicalTranscript(
 
   const changedFields: string[] = [];
 
+  // Gender & Age
   const genderMatch =
     /\b(male|man|boy|aadmi|purush)\b/i.exec(clean)
       ? "Male"
@@ -118,7 +133,7 @@ export function parseClinicalTranscript(
   }
 
   const agePatterns = [
-    /\b(?:male|female|man|woman|age|aged|patient)\s+(\d{1,3})\b/i,
+    /\b(?:male|female|man|woman|boy|girl|age|aged|patient)\s+(?:is\s+|of\s+)?(\d{1,3})\b/i,
     /\b(\d{1,3})\s*(?:year(?:s)?\s*old|yr(?:s)?\s*old|yo|y\/o)\b/i,
     /\b(\d{1,3})\s*([mf])\b/i,
   ];
@@ -140,6 +155,7 @@ export function parseClinicalTranscript(
     }
   }
 
+  // Incident Location
   for (const loc of LOCATION_PATTERNS) {
     if (loc.pattern.test(clean)) {
       if (next.incidentLocation !== loc.label) {
@@ -150,13 +166,15 @@ export function parseClinicalTranscript(
     }
   }
 
-  const bpMatch =
-    /(?:bp|blood\s*pressure|b\.p\.)\s*(?:is|of|:)?\s*(\d{2,3})\s*(?:by|\/|over|to|-|\s)\s*(\d{2,3})/i.exec(
+  // Blood Pressure: paired ("BP 80 by 50", "BP 80/50", "BP 120 over 80", "blood pressure 140 90")
+  // OR single-value ("BP on 80", "BP 80", "systolic 85")
+  const pairedBpMatch =
+    /(?:bp|blood\s*pressure|b\.p\.)\s*(?:is|of|on|at|:)?\s*(\d{2,3})\s*(?:by|\/|over|to|-|\s)\s*(\d{2,3})\b/i.exec(
       clean
     );
-  if (bpMatch) {
-    const sbp = parseInt(bpMatch[1], 10);
-    const dbp = parseInt(bpMatch[2], 10);
+  if (pairedBpMatch) {
+    const sbp = parseInt(pairedBpMatch[1], 10);
+    const dbp = parseInt(pairedBpMatch[2], 10);
     if (sbp >= 40 && sbp <= 260 && dbp >= 20 && dbp <= 160) {
       if (next.systolicBP !== sbp || next.diastolicBP !== dbp) {
         next.systolicBP = sbp;
@@ -164,10 +182,27 @@ export function parseClinicalTranscript(
         changedFields.push("bp");
       }
     }
+  } else {
+    const singleBpMatch =
+      /(?:bp|blood\s*pressure|b\.p\.|systolic)\s*(?:is|of|on|at|:)?\s*(\d{2,3})\b/i.exec(
+        clean
+      );
+    if (singleBpMatch) {
+      const sbp = parseInt(singleBpMatch[1], 10);
+      if (sbp >= 40 && sbp <= 260) {
+        if (next.systolicBP !== sbp) {
+          next.systolicBP = sbp;
+          changedFields.push("bp");
+        }
+      }
+    }
   }
 
+  // Heart Rate / Pulse ("pulse 128", "pulse on 120", "HR 95", "heart rate 110")
   const hrMatch =
-    /(?:pulse|heart\s*rate|hr|dhadkan)\s*(?:is|of|:)?\s*(\d{2,3})\b/i.exec(clean);
+    /(?:pulse|heart\s*rate|hr|dhadkan)\s*(?:is|of|on|at|:)?\s*(\d{2,3})\b/i.exec(
+      clean
+    );
   if (hrMatch) {
     const hr = parseInt(hrMatch[1], 10);
     if (hr >= 25 && hr <= 240 && next.heartRate !== hr) {
@@ -176,8 +211,9 @@ export function parseClinicalTranscript(
     }
   }
 
+  // SpO2 / Oxygen ("oxygen 88", "SpO2 92", "O2 89", "saturation 90")
   const spo2Match =
-    /(?:oxygen|spo2|sp\s*o2|o2|saturation|sat)\s*(?:is|of|:)?\s*(\d{2,3})\s*%?/i.exec(
+    /(?:oxygen|spo2|sp\s*o2|o2|saturation|sat)\s*(?:is|of|on|at|:)?\s*(\d{2,3})\s*%?/i.exec(
       clean
     );
   if (spo2Match) {
@@ -188,6 +224,14 @@ export function parseClinicalTranscript(
     }
   }
 
+  // 10-digit Indian mobile number if spoken
+  const phoneMatch = /(?:\+91[\s-]?)?([6-9]\d{9})\b/.exec(clean.replace(/\s+/g, ""));
+  if (phoneMatch && next.patientPhone !== phoneMatch[1]) {
+    next.patientPhone = phoneMatch[1];
+    changedFields.push("patientPhone");
+  }
+
+  // Mechanism
   for (const item of MECHANISM_PATTERNS) {
     if (item.pattern.test(clean)) {
       if (next.mechanism !== item.label) {
@@ -198,13 +242,24 @@ export function parseClinicalTranscript(
     }
   }
 
+  // Specific injury patterns
   for (const item of INJURY_PATTERNS) {
-    if (item.pattern.test(clean) && !next.injuries.includes(item.label)) {
-      next.injuries.push(item.label);
-      changedFields.push("injuries");
+    if (item.pattern.test(clean)) {
+      addUnique(next.injuries, item.label, changedFields);
     }
   }
 
+  // Generic wound / fracture / burn site phrases (e.g., "wound on left arm", "fracture in right leg", "burns on hand")
+  const genericWoundRegex =
+    /\b(?:wound|cut|laceration|injury|fracture|burns?|swelling|bleeding)\s+(?:on|in|to|at|over|from)\s+(?:the\s+)?([a-z]+(?:\s+[a-z]+){0,2})/gi;
+  let wm: RegExpExecArray | null;
+  while ((wm = genericWoundRegex.exec(clean)) !== null) {
+    const phrase = wm[0].trim();
+    const formatted = phrase.charAt(0).toUpperCase() + phrase.slice(1);
+    addUnique(next.injuries, formatted, changedFields);
+  }
+
+  // Treatments
   for (const item of TREATMENT_PATTERNS) {
     if (item.pattern.test(clean) && !next.treatments.includes(item.label)) {
       next.treatments.push(item.label);

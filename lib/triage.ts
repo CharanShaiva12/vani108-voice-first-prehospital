@@ -163,6 +163,8 @@ export function buildAudioReadback(
   const parts: string[] = [];
   if (atmist.systolicBP !== null && atmist.diastolicBP !== null) {
     parts.push(`BP ${atmist.systolicBP} by ${atmist.diastolicBP}`);
+  } else if (atmist.systolicBP !== null) {
+    parts.push(`Systolic BP ${atmist.systolicBP}`);
   } else if (atmist.heartRate !== null) {
     parts.push(`Pulse ${atmist.heartRate}`);
   }

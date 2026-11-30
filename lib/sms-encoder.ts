@@ -37,8 +37,8 @@ export function buildSmsPayload(
   const aCode = atmist.age !== null ? String(atmist.age) : "NA";
   const mech = abbreviateMechanism(atmist.mechanism);
   const bp =
-    atmist.systolicBP !== null && atmist.diastolicBP !== null
-      ? `BP${atmist.systolicBP}/${atmist.diastolicBP}`
+    atmist.systolicBP !== null
+      ? `BP${atmist.systolicBP}/${atmist.diastolicBP ?? "--"}`
       : "BP-NA";
   const hr = atmist.heartRate !== null ? `HR${atmist.heartRate}` : "HR-NA";
   const spo2 = atmist.spo2 !== null ? `SPO2-${atmist.spo2}` : "SPO2-NA";

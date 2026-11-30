@@ -15,10 +15,14 @@ import {
   generateErChecklist,
 } from "@/lib/triage";
 import {
+  AMBULANCE_FLEET,
   NH275_CORRIDORS,
+  computeEtaSecondsFromDistance,
   detectCorridorFromTranscript,
+  getAmbulanceById,
   getCorridorById,
-} from "@/lib/corridors";
+  getHospitalById,
+} from "@/lib/fleet-data";
 import { buildSmsPayload } from "@/lib/sms-encoder";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
@@ -36,15 +40,20 @@ function formatClockTime(): string {
   });
 }
 
-function createInitialState(corridorId = NH275_CORRIDORS[0].id): HandoverState {
+function createInitialState(
+  ambulanceId = AMBULANCE_FLEET[0].id,
+  corridorId = NH275_CORRIDORS[0].id
+): HandoverState {
   const corridor = getCorridorById(corridorId);
+  const hospital = getHospitalById(corridor.defaultHospitalId);
   const emptyAtmist = createEmptyAtmist();
   const triage = "AWAITING VITALS";
   return {
-    ambulanceId: "KA-09-G-108",
+    ambulanceId,
     corridorId: corridor.id,
-    destinationHospital: corridor.primaryHospital,
-    etaSeconds: corridor.baseEtaSeconds,
+    hospitalId: hospital.id,
+    destinationHospital: hospital.name,
+    etaSeconds: computeEtaSecondsFromDistance(hospital.distanceKm),
     hasActiveReport: false,
     atmist: emptyAtmist,
     triage,
@@ -52,10 +61,12 @@ function createInitialState(corridorId = NH275_CORRIDORS[0].id): HandoverState {
     lastTranscript: "",
     isConfirmed: false,
     offlineSmsMode: false,
-    smsPayload: buildSmsPayload("KA-09-G-108", emptyAtmist, null, triage),
+    smsPayload: buildSmsPayload(ambulanceId, emptyAtmist, null, triage),
     smsDeliveredAt: null,
     erStatus: "STANDBY",
+    divertHospitalId: null,
     divertHospital: null,
+    patientPhone: "",
     abhaId: "",
     abhaConsent: false,
     checklist: [],
@@ -100,15 +111,9 @@ export function CommandWorkspace() {
       utterance.rate = 1.06;
       utterance.pitch = 1.0;
 
-      utterance.onstart = () => {
-        setIsTtsSpeaking(true);
-      };
-      utterance.onend = () => {
-        setIsTtsSpeaking(false);
-      };
-      utterance.onerror = () => {
-        setIsTtsSpeaking(false);
-      };
+      utterance.onstart = () => setIsTtsSpeaking(true);
+      utterance.onend = () => setIsTtsSpeaking(false);
+      utterance.onerror = () => setIsTtsSpeaking(false);
 
       setIsTtsSpeaking(true);
       window.speechSynthesis.speak(utterance);
@@ -151,7 +156,7 @@ export function CommandWorkspace() {
     [broadcastState]
   );
 
-  // Live ticking ETA countdown only when an active emergency report exists
+  // Live ticking ETA countdown when active
   useEffect(() => {
     const timer = setInterval(() => {
       setState((prev) => {
@@ -162,26 +167,93 @@ export function CommandWorkspace() {
     return () => clearInterval(timer);
   }, []);
 
-  const handleCorridorChange = useCallback(
-    (corridorId: string) => {
-      const corridor = getCorridorById(corridorId);
+  const handleAmbulanceChange = useCallback(
+    (ambulanceId: string) => {
+      const amb = getAmbulanceById(ambulanceId);
+      const now = formatClockTime();
+      updateAndSync((prev) => {
+        const nextSms = buildSmsPayload(
+          amb.id,
+          prev.atmist,
+          prev.shockIndex,
+          prev.triage
+        );
+        const events = [...prev.timeline];
+        if (prev.hasActiveReport) {
+          events.unshift({
+            id: `${Date.now()}-amb`,
+            timestamp: now,
+            source: "SYSTEM",
+            title: "Ambulance Unit Changed",
+            detail: `Active unit switched to ${amb.label}.`,
+          });
+        }
+        return {
+          ...prev,
+          ambulanceId: amb.id,
+          smsPayload: nextSms,
+          timeline: events,
+          lastUpdatedAt: prev.hasActiveReport ? now : prev.lastUpdatedAt,
+        };
+      });
+    },
+    [updateAndSync]
+  );
+
+  const handleHospitalChange = useCallback(
+    (hospitalId: string) => {
+      const hosp = getHospitalById(hospitalId);
       const now = formatClockTime();
       updateAndSync((prev) => {
         const events = [...prev.timeline];
         if (prev.hasActiveReport) {
           events.unshift({
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id: `${Date.now()}-hosp`,
+            timestamp: now,
+            source: "SYSTEM",
+            title: "Receiving Hospital Updated",
+            detail: `Destination set to ${hosp.name} (${hosp.distanceKm} km).`,
+          });
+        }
+        return {
+          ...prev,
+          hospitalId: hosp.id,
+          destinationHospital: hosp.name,
+          etaSeconds: computeEtaSecondsFromDistance(hosp.distanceKm),
+          divertHospitalId: null,
+          divertHospital: null,
+          erStatus: prev.hasActiveReport ? "ALERT RECEIVED" : "STANDBY",
+          timeline: events,
+          lastUpdatedAt: prev.hasActiveReport ? now : prev.lastUpdatedAt,
+        };
+      });
+    },
+    [updateAndSync]
+  );
+
+  const handleCorridorChange = useCallback(
+    (corridorId: string) => {
+      const corridor = getCorridorById(corridorId);
+      const hospital = getHospitalById(corridor.defaultHospitalId);
+      const now = formatClockTime();
+      updateAndSync((prev) => {
+        const events = [...prev.timeline];
+        if (prev.hasActiveReport) {
+          events.unshift({
+            id: `${Date.now()}-corr`,
             timestamp: now,
             source: "SYSTEM",
             title: "Corridor Updated",
-            detail: `Switched to ${corridor.name}. Primary ER: ${corridor.primaryHospital}.`,
+            detail: `Switched to ${corridor.name}. Primary ER: ${hospital.name}.`,
           });
         }
         return {
           ...prev,
           corridorId: corridor.id,
-          destinationHospital: corridor.primaryHospital,
-          etaSeconds: corridor.baseEtaSeconds,
+          hospitalId: hospital.id,
+          destinationHospital: hospital.name,
+          etaSeconds: computeEtaSecondsFromDistance(hospital.distanceKm),
+          divertHospitalId: null,
           divertHospital: null,
           erStatus: prev.hasActiveReport ? "ALERT RECEIVED" : "STANDBY",
           timeline: events,
@@ -202,9 +274,7 @@ export function CommandWorkspace() {
         const parsed = parseClinicalTranscript(transcript, prev.atmist, false);
 
         if (parsed.command === "confirm") {
-          if (!prev.hasActiveReport) {
-            return prev;
-          }
+          if (!prev.hasActiveReport) return prev;
           const confirmEvent: TimelineEvent = {
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             timestamp: now,
@@ -224,11 +294,13 @@ export function CommandWorkspace() {
           };
         }
 
-        // Check if transcript mentions a town along NH-275 to auto-switch corridor
         const detectedCorridor = detectCorridorFromTranscript(transcript);
-        const targetCorridor = detectedCorridor ?? getCorridorById(prev.corridorId);
         const corridorChanged =
           detectedCorridor !== null && detectedCorridor.id !== prev.corridorId;
+        const targetCorridor = detectedCorridor ?? getCorridorById(prev.corridorId);
+        const targetHospital = corridorChanged
+          ? getHospitalById(targetCorridor.defaultHospitalId)
+          : getHospitalById(prev.hospitalId);
 
         const nextAtmist = parsed.atmist;
         const nextSi = calculateShockIndex(nextAtmist.heartRate, nextAtmist.systolicBP);
@@ -271,28 +343,33 @@ export function CommandWorkspace() {
             timestamp: now,
             source: "SYSTEM",
             title: "Auto-Switched NH-275 Corridor",
-            detail: `Matched location in voice report. Routed to ${targetCorridor.primaryHospital}.`,
+            detail: `Matched location in voice report. Routed to ${targetHospital.name}.`,
           });
         }
 
-        const activeHospital = corridorChanged
-          ? targetCorridor.primaryHospital
+        const activeHospitalName = corridorChanged
+          ? targetHospital.name
           : prev.divertHospital ?? prev.destinationHospital;
 
         spokenAfter = buildAudioReadback(
           nextAtmist,
           nextSi,
           nextTriage,
-          activeHospital
+          activeHospitalName
         );
 
         return {
           ...prev,
           hasActiveReport: true,
           corridorId: targetCorridor.id,
-          destinationHospital: targetCorridor.primaryHospital,
-          etaSeconds: corridorChanged ? targetCorridor.baseEtaSeconds : prev.etaSeconds,
+          hospitalId: targetHospital.id,
+          destinationHospital: targetHospital.name,
+          etaSeconds: corridorChanged
+            ? computeEtaSecondsFromDistance(targetHospital.distanceKm)
+            : prev.etaSeconds,
+          divertHospitalId: corridorChanged ? null : prev.divertHospitalId,
           divertHospital: corridorChanged ? null : prev.divertHospital,
+          patientPhone: nextAtmist.patientPhone ?? prev.patientPhone,
           atmist: nextAtmist,
           shockIndex: nextSi,
           triage: nextTriage,
@@ -361,10 +438,10 @@ export function CommandWorkspace() {
     }
     setIsTtsSpeaking(false);
     setLastSpokenSummary("");
-    const fresh = createInitialState(state.corridorId);
+    const fresh = createInitialState(state.ambulanceId, state.corridorId);
     setState(fresh);
     broadcastState(fresh);
-  }, [broadcastState, state.corridorId]);
+  }, [broadcastState, state.ambulanceId, state.corridorId]);
 
   const handleToggleChecklistItem = useCallback(
     (id: string) => {
@@ -399,14 +476,21 @@ export function CommandWorkspace() {
       };
     });
     speakText(spoken);
-  }, [speakText, state.destinationHospital, state.divertHospital, state.hasActiveReport, updateAndSync]);
+  }, [
+    speakText,
+    state.destinationHospital,
+    state.divertHospital,
+    state.hasActiveReport,
+    updateAndSync,
+  ]);
 
   const handleDivertHospital = useCallback(
-    (hospital: string) => {
+    (hospitalId: string) => {
       if (!state.hasActiveReport) return;
       const now = formatClockTime();
+      const target = getHospitalById(hospitalId);
       const primary = state.destinationHospital;
-      const spoken = `${primary} ER full. Divert immediately to ${hospital}`;
+      const spoken = `${primary} ER full. Divert immediately to ${target.name}`;
       updateAndSync((prev) => {
         const ev: TimelineEvent = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -418,7 +502,9 @@ export function CommandWorkspace() {
         return {
           ...prev,
           erStatus: "DIVERTED",
-          divertHospital: hospital,
+          divertHospitalId: target.id,
+          divertHospital: `${target.name} (${target.distanceKm} km)`,
+          etaSeconds: computeEtaSecondsFromDistance(target.distanceKm),
           timeline: [ev, ...prev.timeline],
           lastUpdatedAt: now,
         };
@@ -426,6 +512,13 @@ export function CommandWorkspace() {
       speakText(spoken);
     },
     [speakText, state.destinationHospital, state.hasActiveReport, updateAndSync]
+  );
+
+  const handlePatientPhoneChange = useCallback(
+    (value: string) => {
+      updateAndSync((prev) => ({ ...prev, patientPhone: value }));
+    },
+    [updateAndSync]
   );
 
   const handleAbhaIdChange = useCallback(
@@ -450,14 +543,14 @@ export function CommandWorkspace() {
         showViewToggles
       />
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 space-y-4">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-ink">
-              Pre-Hospital Voice Triage and ER Command Workspace
+              Voice-First Pre-Hospital Triage and ER Handover
             </h1>
-            <p className="text-xs sm:text-sm text-inkMuted mt-0.5">
-              Speak hands-free along the NH-275 Mysuru-Bengaluru corridor to extract ATMIST vitals, compute deterministic Shock Index, and alert the receiving ER.
+            <p className="text-sm text-inkMuted mt-1">
+              Real-time ATMIST extraction, Shock Index triage, and NH-275 hospital coordination.
             </p>
           </div>
           {state.lastUpdatedAt && (
@@ -468,7 +561,7 @@ export function CommandWorkspace() {
         </div>
 
         <div
-          className={`grid gap-5 items-start ${
+          className={`grid gap-6 items-start ${
             viewMode === "split" ? "grid-cols-1 lg:grid-cols-2" : "grid-cols-1"
           }`}
         >
@@ -481,6 +574,8 @@ export function CommandWorkspace() {
               onTtsMutedChange={setTtsMuted}
               isTtsSpeaking={isTtsSpeaking}
               lastSpokenSummary={lastSpokenSummary}
+              onAmbulanceChange={handleAmbulanceChange}
+              onHospitalChange={handleHospitalChange}
               onCorridorChange={handleCorridorChange}
               onProcessTranscript={handleProcessTranscript}
               onToggleOfflineSms={handleToggleOfflineSms}
@@ -495,6 +590,7 @@ export function CommandWorkspace() {
               onToggleChecklistItem={handleToggleChecklistItem}
               onBayReady={handleBayReady}
               onDivertHospital={handleDivertHospital}
+              onPatientPhoneChange={handlePatientPhoneChange}
               onAbhaIdChange={handleAbhaIdChange}
               onAbhaConsentChange={handleAbhaConsentChange}
             />

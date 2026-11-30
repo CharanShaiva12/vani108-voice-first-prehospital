@@ -67,7 +67,7 @@ function drawSlideChrome(slideNum, totalSlides, kicker, title) {
     .fontSize(9)
     .fillColor(COLORS.muted)
     .text(
-      "Vani108 Voice Assistant | vani108-voice-assistant | Healthcare Access",
+      "Vani108 | vani108-voice-first-prehospital | Healthcare Access",
       MARGIN,
       PAGE_H - 24
     );
@@ -164,7 +164,7 @@ doc
   .fontSize(9.5)
   .fillColor(COLORS.muted)
   .text(
-    "Repository: vani108-voice-assistant | Theme: Healthcare Access | 2026 | charanshaiva08@gmail.com",
+    "Repository: vani108-voice-first-prehospital | Theme: Healthcare Access | 2026 | charanshaiva08@gmail.com",
     MARGIN,
     PAGE_H - 36
   );
@@ -293,37 +293,37 @@ doc.addPage();
 drawSlideChrome(
   4,
   8,
-  "03 | NH-275 Corridor Routing",
-  "Mysuru to Bengaluru Expressway (NH-275) Hospital Network"
+  "03 | NH-275 Fleet and Hospital Network",
+  "15 Ambulances, 15 Hospitals, and Live Corridor Route Map"
 );
 
 const corridors = [
   {
     title: "Corridor 1: Mysuru to Srirangapatna (Km 0 to 18)",
     lines: [
-      "Primary ER: JSS Hospital, Ramanuja Road, Mysuru (7 min ETA)",
-      "Divert: Apollo BGS Hospitals (4.2 km), Manipal Hospital (6.8 km)",
+      "Primary ER: JSS Hospital, Ramanuja Road, Mysuru (6.5 km)",
+      "Units: KA-09-G-1081 to 1084, 1094, 1095 | Divert: Apollo BGS, Manipal",
     ],
   },
   {
     title: "Corridor 2: Mandya to Maddur (Km 40 to 65)",
     lines: [
-      "Primary ER: MIMS District Hospital, Mandya (8 min ETA)",
-      "Divert: Sanjo Hospital Ummadahalli (3.5 km), JSS Hospital Mysuru (42 km)",
+      "Primary ER: MIMS District Hospital, Mandya (6.2 km)",
+      "Units: KA-09-G-1085 to 1087 | Divert: Sanjo Hospital, JSS Mysuru",
     ],
   },
   {
     title: "Corridor 3: Channapatna to Ramanagara (Km 75 to 98)",
     lines: [
-      "Primary ER: Ramanagara District Hospital, NH-275 (9 min ETA)",
-      "Divert: B.J.L. Hospital Channapatna (4.8 km), Rajarajeswari Medical College (34 km)",
+      "Primary ER: Ramanagara District Hospital, B.M. Road (6.4 km)",
+      "Units: KA-09-G-1088 to 1090 | Divert: B.J.L. Channapatna, Rajarajeswari",
     ],
   },
   {
     title: "Corridor 4: Bidadi to Kengeri Approach (Km 105 to 128)",
     lines: [
-      "Primary ER: Rajarajeswari Medical College, Mysore Road (8 min ETA)",
-      "Divert: BGS Gleneagles Kengeri (5.4 km), BGS Jeev Bidadi (6.1 km)",
+      "Primary ER: Rajarajeswari Medical College, Mysore Road (7.6 km)",
+      "Units: KA-09-G-1091 to 1093 | Divert: BGS Gleneagles, BGS Jeev Bidadi",
     ],
   },
 ];
